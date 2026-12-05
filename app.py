@@ -1197,84 +1197,357 @@ with tab3:
                 st.caption(f"상자: 중간 50% · 실선: 중앙값 · 점선: 평균. 주황색 파선은 이상치 판단 경계({lower:.1f}~{upper:.1f}면)이며, 경계 밖의 값도 오류로 단정하지 않습니다.")
                 if len(sizes) < len(view):
                     st.caption(f"규모 정보가 없는 {len(view) - len(sizes):,}건은 분포 계산에서 제외했습니다.")
-        with st.expander("추가 비교: 서울 자치구 평균 대비 특성"):
-            st.caption("1배는 자치구 평균과 같다는 뜻입니다. 중앙값·무료 비율은 각각 자치구별 값의 평균을 기준으로 합니다.")
-            ratios = pd.DataFrame({"지표": [item[0] for item in metric_specs], "배율": [safe_ratio(summary_row[col], city_means[col]) for _, col, _, _ in metric_specs]})
+        st.divider()
+
+        d_col1, d_col2 = st.columns(2)
+
+        with d_col1:
+            st.markdown("##### 주차장 유형별 총 주차면수")
+            st.caption(
+                "어떤 유형에 주차면수가 많이 수록되어 있는지 봅니다. "
+                "막대 높이는 시설 개수가 아닌 주차면수 합계입니다."
+            )
+
+            if "주차장유형" not in view.columns:
+                st.info("주차장유형 열이 없습니다.")
+
+            else:
+                types = view.copy()
+
+                names = (
+                    types["주차장유형"]
+                    .fillna("")
+                    .astype(str)
+                    .str.strip()
+                )
+
+                types["유형"] = names.replace("", "미상")
+
+                grouped = (
+                    types
+                    .groupby("유형", as_index=False)
+                    .agg(
+                        등록건수=("주차장명", "size"),
+                        규모유효건수=("규모_면", "count"),
+                        총면수=(
+                            "규모_면",
+                            lambda values: values.sum(min_count=1)
+                        )
+                    )
+                    .sort_values("총면수", ascending=False)
+                )
+
+                plotted = grouped.dropna(subset=["총면수"])
+
+                if plotted.empty:
+                    st.info(
+                        "유형별로 합산할 유효한 주차면수 정보가 없습니다."
+                    )
+
+                else:
+                    fig = px.bar(
+                        plotted,
+                        x="유형",
+                        y="총면수",
+                        text="총면수",
+                        custom_data=["등록건수", "규모유효건수"],
+                        labels={
+                            "유형": "주차장 유형",
+                            "총면수": "총 주차면수 (면)"
+                        }
+                    )
+
+                    style(fig, 360)
+
+                    fig.update_traces(
+                        marker_color=BLUE,
+                        texttemplate="%{text:,.0f}면",
+                        textposition="outside",
+                        cliponaxis=False,
+                        hovertemplate=(
+                            "%{x}<br>"
+                            "총 주차면수: %{y:,.0f}면<br>"
+                            "주차장 등록 건수: %{customdata[0]:,.0f}건<br>"
+                            "규모 유효 기록: %{customdata[1]:,.0f}건"
+                            "<extra></extra>"
+                        )
+                    )
+
+                    fig.update_yaxes(
+                        range=[
+                            0,
+                            max(10, plotted["총면수"].max() * 1.25)
+                        ]
+                    )
+
+                    show(fig, "district_parking_type_bar")
+
+                st.caption(
+                    f"전체 {len(view):,}건 중 유형이 기재된 기록은 "
+                    f"{names.ne('').sum():,}건입니다. "
+                    "빈 유형은 ‘미상’으로 묶었습니다."
+                )
+
+                if types["규모_면"].isna().any():
+                    st.caption(
+                        f"규모 정보가 없는 "
+                        f"{types['규모_면'].isna().sum():,}건은 "
+                        "면수 합계에서 제외했습니다. "
+                        "유형 전체의 규모 정보가 없으면 "
+                        "막대를 표시하지 않습니다."
+                    )
+
+        with d_col2:
+            st.markdown("##### 같은 기본시간의 주차기본요금 비교")
+            st.caption(
+                "같은 기본시간의 등록 기본요금을 비교합니다. "
+                "막대 높이는 기록 수, 색상은 요금 유형입니다. "
+                "기본시간 선택은 이 그래프에만 적용됩니다."
+            )
+
+            time_col = detect_col(
+                view,
+                ["주차기본시간", "기본주차시간", "기본시간"]
+            )
+
+            fee_col = detect_col(
+                view,
+                ["주차기본요금", "기본주차요금", "기본요금"]
+            )
+
+            if time_col is None or fee_col is None:
+                st.info(
+                    "기본시간과 기본요금 열이 모두 있어야 비교할 수 있습니다."
+                )
+
+            else:
+                fees = view.copy()
+
+                fees["기본시간_분"] = clean_number(fees[time_col])
+                fees["기본요금_원"] = clean_number(fees[fee_col])
+
+                valid = fees.loc[
+                    np.isfinite(fees["기본시간_분"])
+                    & fees["기본시간_분"].gt(0)
+                    & np.isfinite(fees["기본요금_원"])
+                    & fees["기본요금_원"].ge(0)
+                ].copy()
+
+                if valid.empty:
+                    st.info(
+                        "양수인 기본시간과 0원 이상의 기본요금이 "
+                        "함께 기록된 자료가 없습니다."
+                    )
+
+                else:
+                    times = sorted(
+                        valid["기본시간_분"].unique().tolist()
+                    )
+
+                    if (
+                        st.session_state.get("base_fee_time_selection")
+                        not in times
+                    ):
+                        st.session_state["base_fee_time_selection"] = times[0]
+
+                    base_time = st.selectbox(
+                        "비교할 주차기본시간",
+                        times,
+                        format_func=lambda value: fmt_num(value, "분"),
+                        key="base_fee_time_selection"
+                    )
+
+                    same = valid.loc[
+                        valid["기본시간_분"].eq(base_time)
+                    ]
+
+                    grouped = (
+                        same
+                        .groupby(
+                            ["기본요금_원", "요금유형"],
+                            as_index=False
+                        )
+                        .size()
+                        .rename(columns={"size": "건수"})
+                        .sort_values("기본요금_원")
+                    )
+
+                    grouped["요금_라벨"] = grouped["기본요금_원"].map(
+                        lambda value: f"{value:,g}원"
+                    )
+
+                    labels = [
+                        f"{value:,g}원"
+                        for value in sorted(
+                            same["기본요금_원"].unique()
+                        )
+                    ]
+
+                    fig = px.bar(
+                        grouped,
+                        x="요금_라벨",
+                        y="건수",
+                        color="요금유형",
+                        text="건수",
+                        barmode="stack",
+                        color_discrete_map=FEE_COLORS,
+                        category_orders={
+                            "요금_라벨": labels,
+                            "요금유형": FEE_ORDER
+                        },
+                        custom_data=["요금유형"],
+                        labels={
+                            "요금_라벨": "주차기본요금",
+                            "건수": "주차장 등록 건수 (건)",
+                            "요금유형": "요금 유형"
+                        }
+                    )
+
+                    style(fig, 380)
+
+                    fig.update_traces(
+                        texttemplate="%{text:,.0f}건",
+                        textposition="inside",
+                        hovertemplate=(
+                            "기본요금: %{x}<br>"
+                            "요금 유형: %{customdata[0]}<br>"
+                            "주차장 등록 건수: %{y:,.0f}건"
+                            "<extra></extra>"
+                        )
+                    )
+
+                    max_count = (
+                        grouped
+                        .groupby("기본요금_원")["건수"]
+                        .sum()
+                        .max()
+                    )
+
+                    fig.update_yaxes(
+                        range=[0, max(2, max_count * 1.2)],
+                        dtick=max(1, int(np.ceil(max_count / 8)))
+                    )
+
+                    fig.update_layout(
+                        legend=dict(
+                            title="",
+                            orientation="h",
+                            y=1.05
+                        )
+                    )
+
+                    show(fig, "district_base_fee_by_time")
+
+                    st.caption(
+                        f"기본시간 {fmt_num(base_time, '분')}인 "
+                        f"{len(same):,}건의 기본요금 중앙값은 "
+                        f"{fmt_num(same['기본요금_원'].median(), '원')}입니다."
+                    )
+
+                st.caption(
+                    f"전체 {len(view):,}건 중 시간·요금이 유효한 기록은 "
+                    f"{len(valid):,}건이며, "
+                    f"{len(view) - len(valid):,}건은 비교에서 제외했습니다."
+                )
+
+                st.caption(
+                    "추가요금·감면·무료 조건을 반영한 실제 결제 금액은 "
+                    "아닙니다. 기본요금 0원만으로 무료 주차장이라고 "
+                    "판단하지 않습니다."
+                )
+
+        st.divider()
+
+        with st.expander(
+            "추가 비교: 서울 자치구 평균 대비 특성",
+            expanded=False
+        ):
+            st.caption(
+                "1배는 자치구 평균과 같다는 뜻입니다. "
+                "중앙값·무료 비율은 각각 자치구별 값의 평균을 "
+                "기준으로 합니다."
+            )
+
+            ratios = pd.DataFrame(
+                {
+                    "지표": [item[0] for item in metric_specs],
+                    "배율": [
+                        safe_ratio(summary_row[col], city_means[col])
+                        for _, col, _, _ in metric_specs
+                    ]
+                }
+            )
+
             valid_ratios = ratios.dropna(subset=["배율"])
+
             if valid_ratios.empty:
                 st.info("평균 대비 배율을 계산할 유효한 값이 없습니다.")
+
             else:
-                fig = px.bar(valid_ratios, x="지표", y="배율", text="배율")
+                fig = px.bar(
+                    valid_ratios,
+                    x="지표",
+                    y="배율",
+                    text="배율"
+                )
+
                 style(fig)
-                fig.update_traces(marker_color=[TEAL if value >= 1 else BLUE for value in valid_ratios["배율"]], texttemplate="%{text:.2f}배", textposition="outside", hovertemplate="%{x}<br>자치구 평균 대비 %{y:.2f}배<extra></extra>")
-                fig.add_hline(y=1, line_dash="dash", line_color=ORANGE, annotation_text="자치구 평균 = 1.00")
-                fig.update_yaxes(title_text="자치구 평균 대비 배율", range=[0, max(1.35, valid_ratios["배율"].max() * 1.2)])
+
+                fig.update_traces(
+                    marker_color=[
+                        TEAL if value >= 1 else BLUE
+                        for value in valid_ratios["배율"]
+                    ],
+                    texttemplate="%{text:.2f}배",
+                    textposition="outside",
+                    hovertemplate=(
+                        "%{x}<br>"
+                        "자치구 평균 대비 %{y:.2f}배"
+                        "<extra></extra>"
+                    )
+                )
+
+                fig.add_hline(
+                    y=1,
+                    line_dash="dash",
+                    line_color=ORANGE,
+                    annotation_text="자치구 평균 = 1.00"
+                )
+
+                fig.update_yaxes(
+                    title_text="자치구 평균 대비 배율",
+                    range=[
+                        0,
+                        max(
+                            1.35,
+                            valid_ratios["배율"].max() * 1.2
+                        )
+                    ]
+                )
+
                 show(fig, "district_vs_seoul")
-            unavailable = ratios.loc[ratios["배율"].isna(), "지표"].tolist()
+
+            unavailable = ratios.loc[
+                ratios["배율"].isna(),
+                "지표"
+            ].tolist()
+
             if unavailable:
-                st.caption("정보가 없거나 기준 평균이 0이어서 계산하지 않은 지표: " + ", ".join(unavailable))
-            st.caption(f"평균은 CSV에 자치구가 확인되는 수록 기록이 있는 {len(district_summary)}개 구를 대상으로 하며, 지표별 결측값은 제외합니다.")
-        with st.expander(
-        "주차장 유형별 규모와 기본시간별 요금 비교",
-        expanded=True):
-            d_col1, d_col2 = st.columns(2)
-            with d_col1:
-                st.markdown("##### 주차장 유형별 총 주차면수")
-                st.caption("어떤 유형에 주차면수가 많이 수록되어 있는지 봅니다. 막대 높이는 시설 개수가 아닌 주차면수 합계입니다.")
-                if "주차장유형" not in view.columns:
-                    st.info("주차장유형 열이 없습니다.")
-                else:
-                    types = view.copy()
-                    names = types["주차장유형"].fillna("").astype(str).str.strip()
-                    types["유형"] = names.replace("", "미상")
-                    grouped = types.groupby("유형", as_index=False).agg(등록건수=("주차장명", "size"), 규모유효건수=("규모_면", "count"), 총면수=("규모_면", lambda values: values.sum(min_count=1))).sort_values("총면수", ascending=False)
-                    plotted = grouped.dropna(subset=["총면수"])
-                    if plotted.empty:
-                        st.info("유형별로 합산할 유효한 주차면수 정보가 없습니다.")
-                    else:
-                        fig = px.bar(plotted, x="유형", y="총면수", text="총면수", custom_data=["등록건수", "규모유효건수"], labels={"유형": "주차장 유형", "총면수": "총 주차면수 (면)"})
-                        style(fig, 360)
-                        fig.update_traces(marker_color=BLUE, texttemplate="%{text:,.0f}면", textposition="outside", cliponaxis=False, hovertemplate="%{x}<br>총 주차면수: %{y:,.0f}면<br>주차장 등록 건수: %{customdata[0]:,.0f}건<br>규모 유효 기록: %{customdata[1]:,.0f}건<extra></extra>")
-                        fig.update_yaxes(range=[0, max(10, plotted["총면수"].max() * 1.25)])
-                        show(fig, "district_parking_type_bar")
-                    st.caption(f"전체 {len(view):,}건 중 유형이 기재된 기록은 {names.ne('').sum():,}건입니다. 빈 유형은 ‘미상’으로 묶었습니다.")
-                    if types["규모_면"].isna().any():
-                        st.caption(f"규모 정보가 없는 {types['규모_면'].isna().sum():,}건은 면수 합계에서 제외했습니다. 유형 전체의 규모 정보가 없으면 막대를 표시하지 않습니다.")
-            with d_col2:
-                st.markdown("##### 같은 기본시간의 주차기본요금 비교")
-                st.caption("같은 기본시간의 등록 기본요금을 비교합니다. 막대 높이는 기록 수, 색상은 요금 유형입니다. 기본시간 선택은 이 그래프에만 적용됩니다.")
-                time_col = detect_col(view, ["주차기본시간", "기본주차시간", "기본시간"])
-                fee_col = detect_col(view, ["주차기본요금", "기본주차요금", "기본요금"])
-                if time_col is None or fee_col is None:
-                    st.info("기본시간과 기본요금 열이 모두 있어야 비교할 수 있습니다.")
-                else:
-                    fees = view.copy()
-                    fees["기본시간_분"], fees["기본요금_원"] = clean_number(fees[time_col]), clean_number(fees[fee_col])
-                    valid = fees.loc[fees["기본시간_분"].gt(0) & fees["기본요금_원"].ge(0)].copy()
-                    if valid.empty:
-                        st.info("양수인 기본시간과 0원 이상의 기본요금이 함께 기록된 자료가 없습니다.")
-                    else:
-                        times = sorted(valid["기본시간_분"].unique().tolist())
-                        if st.session_state.get("base_fee_time_selection") not in times:
-                            st.session_state["base_fee_time_selection"] = times[0]
-                        base_time = st.selectbox("비교할 주차기본시간", times, format_func=lambda value: fmt_num(value, "분"), key="base_fee_time_selection")
-                        same = valid.loc[valid["기본시간_분"].eq(base_time)]
-                        grouped = same.groupby(["기본요금_원", "요금유형"], as_index=False).size().rename(columns={"size": "건수"}).sort_values("기본요금_원")
-                        # 표시 문자열이 다른 금액을 합치지 않도록 원값을 보존
-                        grouped["요금_라벨"] = grouped["기본요금_원"].map(lambda value: f"{value:,g}원")
-                        labels = [f"{value:,g}원" for value in sorted(same["기본요금_원"].unique())]
-                        fig = px.bar(grouped, x="요금_라벨", y="건수", color="요금유형", text="건수", barmode="stack", color_discrete_map=FEE_COLORS,
-                            category_orders={"요금_라벨": labels, "요금유형": FEE_ORDER}, custom_data=["요금유형"], labels={"요금_라벨": "주차기본요금", "건수": "주차장 등록 건수 (건)", "요금유형": "요금 유형"})
-                        style(fig, 380)
-                        fig.update_traces(texttemplate="%{text:,.0f}건", textposition="inside", hovertemplate="기본요금: %{x}<br>요금 유형: %{customdata[0]}<br>주차장 등록 건수: %{y:,.0f}건<extra></extra>")
-                        max_count = grouped.groupby("기본요금_원")["건수"].sum().max()
-                        fig.update_yaxes(range=[0, max(2, max_count * 1.2)], dtick=max(1, int(np.ceil(max_count / 8))))
-                        fig.update_layout(legend=dict(title="", orientation="h", y=1.05))
-                        show(fig, "district_base_fee_by_time")
-                        st.caption(f"기본시간 {fmt_num(base_time, '분')}인 {len(same):,}건의 기본요금 중앙값은 {fmt_num(same['기본요금_원'].median(), '원')}입니다.")
-                    st.caption(f"전체 {len(view):,}건 중 시간·요금이 유효한 기록은 {len(valid):,}건이며, {len(view) - len(valid):,}건은 비교에서 제외했습니다.")
-                    st.caption("추가요금·감면·무료 조건을 반영한 실제 결제 금액은 아닙니다. 기본요금 0원만으로 무료 주차장이라고 판단하지 않습니다.")
-    note("위치와 개별 후보를 확인하려면 ‘공영주차장 찾기’에서 요금 유형·최소 주차면수를 설정해 보세요.")
+                st.caption(
+                    "정보가 없거나 기준 평균이 0이어서 계산하지 않은 지표: "
+                    + ", ".join(unavailable)
+                )
+
+            st.caption(
+                "평균은 CSV에 자치구가 확인되는 수록 기록이 있는 "
+                f"{len(district_summary)}개 구를 대상으로 하며, "
+                "지표별 결측값은 제외합니다."
+            )
+
+    note(
+        "위치와 개별 후보를 확인하려면 ‘공영주차장 탐색’에서 "
+        "목적지 주변 또는 자치구 전체 검색을 이용해 보세요."
+    )
 
 # =========================================================
 # 7. 조건별 공영주차장 탐색
