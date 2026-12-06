@@ -1632,19 +1632,34 @@ with tab4:
     st.markdown("### 분석 질문")
 
     st.info(
-        "서울 자치구의 주차면수는 자동차 수와 지역 면적을 "
-        "고려하면 어떻게 다르게 평가되는가?"
+        "서울에서 자차로 이동하기 전, 지역의 주차 현황과 "
+        "공영주차장의 위치·규모·요금 정보를 함께 살펴 "
+        "목적지에 맞는 주차 후보를 어떻게 좁힐 수 있을까?"
     )
 
     st.write(
-        "전체 주차면수로 지역의 규모를 비교하고, "
-        "등록 자동차 100대당 주차면수인 ‘확보율’과 "
-        "1㎢당 주차면수인 ‘밀도’를 함께 살펴봅니다. "
-        "이를 통해 비교 기준에 따라 지역의 상대적 위치가 "
-        "어떻게 달라지는지 확인합니다."
+        "자차로 낯선 지역을 방문할 때는 ‘어디에 주차할 수 있을지’, "
+        "‘목적지에서 얼마나 떨어져 있는지’, "
+        "‘어떤 요금 조건을 확인해야 하는지’가 고민이 됩니다. "
+        "이 대시보드는 이러한 고민에서 출발하여, "
+        "방문 전에 지역의 주차 현황을 이해하고 "
+        "공영주차장 후보를 비교할 수 있도록 구성했습니다."
     )
 
-    # 기존 자료에서 결론에 필요한 값만 별도로 계산
+    st.markdown(
+        "1. **지역 비교:** 자동차 수와 면적을 고려하면 "
+        "자치구별 주차면수의 상대적 위치는 어떻게 달라지는가?\n"
+        "2. **시설 비교:** 관심 지역의 공영주차장은 어떤 규모와 "
+        "유형으로 구성되며, 같은 기본시간의 요금은 얼마나 다른가?\n"
+        "3. **방문 후보 탐색:** 목적지 주변에서 거리·규모·요금 유형을 "
+        "함께 고려하여 어떤 후보를 추릴 수 있는가?"
+    )
+
+    # -------------------------------------------------
+    # 해석에 사용할 자료
+    # 기존 차트용 변수를 덮어쓰지 않도록 finding_ 접두사 사용
+    # -------------------------------------------------
+
     finding_df = parking_area[
         [
             "자치구",
@@ -1668,8 +1683,8 @@ with tab4:
         .astype(int)
     )
 
-    finding_df["순위차이"] = (
-        finding_df["총량순위"] - finding_df["밀도순위"]
+    finding_changed_count = int(
+        finding_df["총량순위"].ne(finding_df["밀도순위"]).sum()
     )
 
     finding_rate_median = finding_df["확보율"].median()
@@ -1677,29 +1692,66 @@ with tab4:
 
     finding_candidates = finding_df.loc[
         finding_df["확보율"].lt(finding_rate_median)
-        & finding_df["면적당주차면수"].lt(
-            finding_density_median
-        )
+        & finding_df["면적당주차면수"].lt(finding_density_median)
     ].sort_values("자치구")
 
     finding_selected = finding_df.loc[
         finding_df["자치구"].eq(selected_district)
     ]
 
+    finding_public = seoul.loc[
+        seoul["자치구"].eq(selected_district)
+    ].copy()
+
+    finding_sizes = finding_public["규모_면"]
+    finding_sizes = finding_sizes.loc[
+        np.isfinite(finding_sizes) & finding_sizes.ge(0)
+    ]
+
     st.divider()
     st.markdown("### 그래프에서 확인한 주요 발견")
 
     st.caption(
-        "전체 비교는 서울 25개 자치구 기준입니다. "
-        "선택한 구의 사례는 사이드바의 ‘분석할 자치구’를 "
-        "바꾸면 함께 변경됩니다."
+        f"지역 비교는 서울 {len(finding_df)}개 자치구 기준입니다. "
+        f"시설 사례는 선택한 {selected_district}의 전체 공영주차장 "
+        "수록 기록 기준이며, 검색 화면의 필터는 적용하지 않습니다."
     )
 
     # -------------------------------------------------
-    # 발견 1: 자동차 수가 비슷한 구의 주차면수 비교
+    # 1. 자동차 수와 주차면수
     # -------------------------------------------------
 
-    st.markdown("#### 1. 자동차등록대수가 비슷한 두 구의 주차면수 차이")
+    st.markdown("#### 1. 자동차 규모가 비슷한 지역의 주차면수 비교")
+
+    finding_x = finding_df["자동차등록대수"].to_numpy(dtype=float)
+    finding_y = finding_df["통계주차면수"].to_numpy(dtype=float)
+
+    if len(finding_x) >= 2 and np.ptp(finding_x) > 0:
+        finding_slope, finding_intercept = np.polyfit(
+            finding_x, finding_y, 1
+        )
+
+        finding_predicted = (
+            finding_slope * finding_x + finding_intercept
+        )
+
+        finding_sst = np.sum(
+            (finding_y - finding_y.mean()) ** 2
+        )
+
+        if finding_sst > 0:
+            finding_r2 = (
+                1
+                - np.sum((finding_y - finding_predicted) ** 2)
+                / finding_sst
+            )
+
+            st.write(
+                f"자동차등록대수와 주차면수의 회귀모형은 "
+                f"R²가 {finding_r2:.3f}로, 이 자료에서 자치구별 "
+                f"주차면수 변동의 약 {finding_r2 * 100:.1f}%를 "
+                "설명합니다."
+            )
 
     if not finding_selected.empty:
         finding_row = finding_selected.iloc[0]
@@ -1720,64 +1772,64 @@ with tab4:
                 .iloc[0]
             )
 
-            finding_space_gap = (
+            finding_gap = (
                 finding_row["통계주차면수"]
                 - finding_nearest["통계주차면수"]
             )
 
-            if finding_space_gap > 0:
+            if finding_gap > 0:
                 finding_gap_text = (
                     f"{selected_district}가 "
-                    f"{finding_space_gap:,.0f}면 더 많습니다."
+                    f"{finding_gap:,.0f}면 더 많습니다."
                 )
-            elif finding_space_gap < 0:
+            elif finding_gap < 0:
                 finding_gap_text = (
                     f"{selected_district}가 "
-                    f"{abs(finding_space_gap):,.0f}면 더 적습니다."
+                    f"{abs(finding_gap):,.0f}면 더 적습니다."
                 )
             else:
-                finding_gap_text = "두 구의 주차면수가 같습니다."
+                finding_gap_text = "두 구가 같습니다."
 
             insight(
-                f"{selected_district}의 자동차등록대수는 "
-                f"{finding_row['자동차등록대수']:,.0f}대, "
-                f"가장 가까운 {finding_nearest['자치구']}는 "
+                f"{selected_district}와 "
+                f"{finding_nearest['자치구']}의 자동차등록대수는 "
+                f"각각 {finding_row['자동차등록대수']:,.0f}대와 "
                 f"{finding_nearest['자동차등록대수']:,.0f}대입니다. "
-                f"자동차 수 차이는 "
-                f"{finding_nearest['자동차수차이']:,.0f}대이며, "
-                f"주차면수는 {finding_gap_text}"
+                f"차이는 {finding_nearest['자동차수차이']:,.0f}대이며, "
+                f"주차면수는 {finding_gap_text} "
+                "등록 자동차 100대당 주차면수는 각각 "
+                f"{finding_row['확보율']:.1f}면과 "
+                f"{finding_nearest['확보율']:.1f}면입니다."
             )
-
-            st.write(
-                "이 비교는 주차면수의 차이를 등록 자동차 규모와 "
-                "함께 해석하도록 돕습니다. "
-                "다만 면적·방문 차량·토지 이용 등 다른 조건을 "
-                "통제한 결과는 아닙니다."
-            )
-
-    # -------------------------------------------------
-    # 발견 2: 총량과 밀도의 순위 비교
-    # -------------------------------------------------
-
-    st.markdown("#### 2. 총 주차면수와 면적당 주차면수의 순위 차이")
-
-    finding_changed_count = int(
-        finding_df["총량순위"]
-        .ne(finding_df["밀도순위"])
-        .sum()
-    )
 
     st.write(
-        f"서울 {len(finding_df)}개 구 중 "
-        f"{finding_changed_count}개 구는 전체 주차면수 순위와 "
-        "1㎢당 주차면수 순위가 다릅니다."
+        "**해석:** 전체적인 관계와 개별 지역 사이의 차이는 "
+        "구분해서 살펴야 합니다. 주차면수의 차이를 이해하려면 "
+        "등록 자동차 규모와 대비한 값을 함께 확인해야 합니다."
+    )
+
+    st.caption(
+        "회귀분석과 두 구 비교는 인과관계나 적정 주차면수를 "
+        "판정하지 않습니다. 면적·방문 차량 등 다른 조건을 "
+        "통제한 비교는 아닙니다."
+    )
+
+    # -------------------------------------------------
+    # 2. 총량과 밀도
+    # -------------------------------------------------
+
+    st.markdown("#### 2. 지역 크기를 고려하면 달라지는 주차면수 순위")
+
+    st.write(
+        f"서울 {len(finding_df)}개 구 중 {finding_changed_count}개 구는 "
+        "전체 주차면수 순위와 면적당 주차면수 순위가 다릅니다."
     )
 
     if not finding_selected.empty:
         finding_row = finding_selected.iloc[0]
 
         insight(
-            f"{selected_district}의 전체 주차면수는 "
+            f"{selected_district}는 전체 주차면수가 "
             f"{finding_row['통계주차면수']:,.0f}면으로 "
             f"{int(finding_row['총량순위'])}위입니다. "
             f"면적 {finding_row['면적_km2']:.2f}㎢로 나누면 "
@@ -1785,34 +1837,24 @@ with tab4:
             f"{int(finding_row['밀도순위'])}위입니다."
         )
 
-    if finding_changed_count > 0:
-        st.write(
-            "총량 순위와 밀도 순위가 다르다는 것은 "
-            "주차면수가 많은 순서와 지역 크기를 고려했을 때의 "
-            "순서가 같지 않다는 뜻입니다. "
-            "지역 전체의 규모와 면적 대비 밀도를 구분해야 합니다."
-        )
-    else:
-        st.write(
-            "현재 자료에서는 총량과 밀도의 순위가 같습니다. "
-            "다만 총량은 주차면수의 합계, 밀도는 면적당 값으로 "
-            "서로 다른 정보를 나타냅니다."
-        )
+    st.write(
+        "**해석:** 총량은 지역 전체의 규모를, 밀도는 지역 크기를 "
+        "고려한 상대적 특성을 보여줍니다. 두 그래프를 함께 보면 "
+        "총량 순위만으로 드러나지 않는 지역 간 차이를 확인할 수 있습니다."
+    )
 
     st.caption(
-        "순위 차이는 시간에 따른 증가·감소가 아닙니다. "
-        "같은 자료를 서로 다른 기준으로 비교한 결과이며, "
-        "같은 값은 공동 순위입니다."
+        "순위 차이는 시간에 따른 변화가 아닙니다. "
+        "밀도가 높다는 사실이 목적지 주변의 접근성까지 "
+        "좋다는 뜻은 아닙니다."
     )
 
     # -------------------------------------------------
-    # 발견 3: 확보율과 밀도의 비교 방향
+    # 3. 확보율·밀도·추가 점검 후보
     # -------------------------------------------------
 
-    st.markdown("#### 3. 자동차 수 대비 확보율과 면적 대비 밀도의 차이")
+    st.markdown("#### 3. 확보율과 밀도에서 다르게 나타나는 지역 특성")
 
-    # 확보율과 밀도의 비교 방향이 반대인 두 구를 찾음
-    # 후보 구 안에서 먼저 찾고, 없으면 전체 구에서 찾음
     finding_pair = None
     finding_pair_scope = ""
 
@@ -1821,11 +1863,8 @@ with tab4:
         (finding_df, "전체 자치구")
     ]:
         finding_records = (
-            finding_pool
-            .sort_values("자치구")
-            .to_dict("records")
+            finding_pool.sort_values("자치구").to_dict("records")
         )
-
         finding_pairs = []
 
         for i, first in enumerate(finding_records):
@@ -1843,226 +1882,450 @@ with tab4:
                         higher_rate, lower_rate = second, first
 
                     finding_pairs.append(
-                        (
-                            abs(density_gap),
-                            higher_rate,
-                            lower_rate
-                        )
+                        (abs(density_gap), higher_rate, lower_rate)
                     )
 
         if finding_pairs:
             finding_pair = max(
-                finding_pairs,
-                key=lambda item: item[0]
+                finding_pairs, key=lambda item: item[0]
             )
             finding_pair_scope = finding_scope
             break
 
     if finding_pair is not None:
-        _, higher_rate, lower_rate = finding_pair
+        _, finding_high, finding_low = finding_pair
 
         insight(
-            f"{higher_rate['자치구']}의 확보율은 "
-            f"{higher_rate['확보율']:.1f}%로 "
-            f"{lower_rate['자치구']}의 "
-            f"{lower_rate['확보율']:.1f}%보다 높습니다. "
-            "반면 1㎢당 주차면수는 "
-            f"{higher_rate['자치구']} "
-            f"{higher_rate['면적당주차면수']:,.1f}면, "
-            f"{lower_rate['자치구']} "
-            f"{lower_rate['면적당주차면수']:,.1f}면으로 "
+            f"{finding_high['자치구']}의 확보율은 "
+            f"{finding_high['확보율']:.1f}%로 "
+            f"{finding_low['자치구']}의 "
+            f"{finding_low['확보율']:.1f}%보다 높지만, "
+            "1㎢당 주차면수는 각각 "
+            f"{finding_high['면적당주차면수']:,.1f}면과 "
+            f"{finding_low['면적당주차면수']:,.1f}면으로 "
             "비교 방향이 반대입니다."
         )
 
-        st.write(
-            "등록 자동차 수 대비 주차면수가 상대적으로 많은 구가 "
-            "면적 대비 밀도도 높은 것은 아닙니다. "
-            "확보율과 밀도는 각각 자동차 수와 면적이라는 "
-            "서로 다른 기준에서 지역의 특성을 보여줍니다."
-        )
-
         st.caption(
-            f"예시는 {finding_pair_scope} 중 두 지표의 비교 방향이 "
-            "반대인 조합에서 밀도 차이가 가장 큰 두 구입니다."
+            f"{finding_pair_scope} 중 두 지표의 비교 방향이 반대인 "
+            "조합에서 밀도 차이가 가장 큰 두 구를 예시로 표시했습니다."
         )
     else:
         st.write(
             "현재 자료에서는 확보율과 밀도의 비교 방향이 "
-            "반대인 자치구 조합이 확인되지 않습니다. "
-            "두 지표는 각각 자동차 수와 면적을 분모로 사용합니다."
+            "반대인 자치구 조합이 확인되지 않습니다."
         )
 
     st.write(
-        f"확보율 중앙값은 {finding_rate_median:.1f}%, "
-        "밀도 중앙값은 "
-        f"{finding_density_median:,.1f}면/㎢입니다. "
-        f"두 값이 모두 중앙값보다 낮은 구는 "
-        f"{len(finding_candidates)}개입니다."
+        f"확보율 중앙값 {finding_rate_median:.1f}%와 "
+        f"밀도 중앙값 {finding_density_median:,.1f}면/㎢보다 "
+        f"두 값이 모두 낮은 구는 {len(finding_candidates)}개입니다."
     )
 
     if not finding_candidates.empty:
         st.caption(
-            "해당 자치구: "
+            "추가 점검 후보: "
             + ", ".join(finding_candidates["자치구"].tolist())
             + " · 자치구 이름순"
         )
 
+    st.write(
+        "**해석:** 자동차 수 대비 규모와 면적 대비 규모를 "
+        "함께 살펴보면 지역을 하나의 순위로만 평가하는 것을 "
+        "피할 수 있습니다. 지자체는 각 지표에서 낮게 나타나는 "
+        "지역을 확인하고 후속 조사 방향을 구체화할 수 있습니다."
+    )
+
+    st.caption(
+        "버블 크기는 별도 자료인 공영주차장 CSV의 면수 합계입니다. "
+        "부족분이나 공영주차장 비중을 나타내지 않으며, "
+        "추가 점검 후보 선정에도 사용하지 않습니다."
+    )
+
     # -------------------------------------------------
-    # 공영주차장 특성과 검색으로 연결
+    # 4. 규모 분포·평균 비교·주차장 유형
     # -------------------------------------------------
 
-    st.markdown("#### 4. 지역 통계와 개별 공영주차장 정보의 연결")
+    st.markdown("#### 4. 지역 합계와 개별 공영주차장 규모의 차이")
 
-    finding_public = seoul.loc[
-        seoul["자치구"].eq(selected_district)
-    ].copy()
+    if finding_public.empty:
+        st.info(
+            f"{selected_district}의 공영주차장 수록 기록이 없습니다. "
+            "실제 시설이 없다는 뜻은 아닙니다."
+        )
 
-    if not finding_public.empty:
-        finding_sizes = finding_public["규모_면"]
+    elif finding_sizes.empty:
+        st.write(
+            f"{selected_district}의 공영주차장 수록 기록은 "
+            f"{len(finding_public):,}건이지만 "
+            "유효한 규모 정보가 없어 분포를 비교할 수 없습니다."
+        )
 
-        finding_sizes = finding_sizes.loc[
-            np.isfinite(finding_sizes)
-            & finding_sizes.ge(0)
+    else:
+        insight(
+            f"{selected_district}의 공영주차장 수록 기록은 "
+            f"{len(finding_public):,}건이며, "
+            f"규모가 유효한 {len(finding_sizes):,}건의 합계는 "
+            f"{fmt_num(finding_sizes.sum(), '면')}입니다. "
+            f"개별 규모는 {fmt_num(finding_sizes.min(), '면')}부터 "
+            f"{fmt_num(finding_sizes.max(), '면')}까지이며, "
+            f"중앙값은 {fmt_num(finding_sizes.median(), '면')}, "
+            f"평균은 {fmt_num(finding_sizes.mean(), '면')}입니다."
+        )
+
+        st.write(
+            "중간 50%의 규모는 약 "
+            f"{fmt_num(finding_sizes.quantile(0.25), '면')}~"
+            f"{fmt_num(finding_sizes.quantile(0.75), '면')}입니다. "
+            "지역 합계와 함께 박스플롯을 보면 "
+            "개별 기록 사이의 규모 차이를 확인할 수 있습니다."
+        )
+
+        # 기존 평균 비교 그래프와 동일한 요약 자료 사용
+        finding_summary = district_summary.loc[
+            district_summary["자치구"].eq(selected_district)
         ]
 
-        finding_fees = (
+        if not finding_summary.empty:
+            finding_summary_row = finding_summary.iloc[0]
+            finding_ratio_text = []
+
+            for finding_label, finding_col in [
+                ("등록 건수", "데이터건수"),
+                ("총 주차면수", "총주차면"),
+                ("규모 중앙값", "중앙주차면")
+            ]:
+                finding_mean = district_summary[finding_col].mean()
+                finding_value = finding_summary_row[finding_col]
+
+                if (
+                    pd.notna(finding_mean)
+                    and np.isfinite(finding_mean)
+                    and finding_mean > 0
+                    and pd.notna(finding_value)
+                    and np.isfinite(finding_value)
+                ):
+                    finding_ratio_text.append(
+                        f"{finding_label} "
+                        f"{finding_value / finding_mean:.2f}배"
+                    )
+
+            if finding_ratio_text:
+                st.write(
+                    "자치구별 지표 평균과 비교하면 "
+                    + " · ".join(finding_ratio_text)
+                    + "입니다."
+                )
+
+                st.caption(
+                    "규모 중앙값은 자치구별 중앙값의 평균과 비교합니다. "
+                    "지표별 결측값은 평균 계산에서 제외합니다."
+                )
+
+        if "주차장유형" in finding_public.columns:
+            finding_types = finding_public.copy()
+
+            finding_types["유형"] = (
+                finding_types["주차장유형"]
+                .fillna("")
+                .astype(str)
+                .str.strip()
+                .replace("", "미상")
+            )
+
+            finding_types["유효면수"] = finding_types["규모_면"].where(
+                np.isfinite(finding_types["규모_면"])
+                & finding_types["규모_면"].ge(0)
+            )
+
+            finding_type_totals = (
+                finding_types.groupby("유형")["유효면수"]
+                .sum(min_count=1)
+                .dropna()
+                .sort_values(ascending=False)
+            )
+
+            if not finding_type_totals.empty:
+                st.write(
+                    "유형별로 수록된 주차면수는 "
+                    + " · ".join(
+                        f"{name} {fmt_num(value, '면')}"
+                        for name, value in finding_type_totals.items()
+                    )
+                    + "입니다."
+                )
+
+        st.write(
+            "**해석:** 수록된 총면수가 많거나 적다는 사실과 "
+            "개별 기록의 대표 규모가 크거나 작다는 사실은 "
+            "구분해야 합니다. 분포·평균 대비 배율·유형별 합계를 "
+            "함께 보면 수록 자료의 규모와 구성을 더 구체적으로 "
+            "이해할 수 있습니다."
+        )
+
+    st.caption(
+        "이 결과는 CSV 수록 기록의 특성이며, "
+        "지역의 모든 공영주차장 특성을 확정한 것은 아닙니다."
+    )
+
+    # -------------------------------------------------
+    # 5. 요금 유형·같은 기본시간의 기본요금
+    # -------------------------------------------------
+
+    st.markdown("#### 5. 요금 유형과 기본시간을 구분한 비용 비교")
+
+    if not finding_public.empty:
+        finding_fee_counts = (
             finding_public["요금유형"]
             .value_counts()
             .reindex(FEE_ORDER, fill_value=0)
         )
 
-        finding_max_fee_count = int(finding_fees.max())
-
-        finding_top_fee_names = finding_fees.loc[
-            finding_fees.eq(finding_max_fee_count)
-        ].index.tolist()
-
-        finding_fee_share = (
-            finding_max_fee_count / len(finding_public) * 100
-        )
-
-        if len(finding_top_fee_names) == 1:
-            finding_fee_text = (
-                f"가장 많은 요금 유형은 "
-                f"‘{finding_top_fee_names[0]}’로 "
-                f"{finding_max_fee_count:,}건"
-                f"({finding_fee_share:.1f}%)입니다."
-            )
-        else:
-            finding_fee_text = (
-                "가장 많은 요금 유형은 "
-                + "·".join(finding_top_fee_names)
-                + f"이며 각각 {finding_max_fee_count:,}건"
-                + f"({finding_fee_share:.1f}%)으로 같습니다."
-            )
-
         insight(
-            f"{selected_district}의 공영주차장 수록 기록은 "
-            f"{len(finding_public):,}건입니다. "
-            + finding_fee_text
+            f"{selected_district}의 요금 유형은 "
+            + " · ".join(
+                f"{name} {int(count):,}건"
+                f"({count / len(finding_public) * 100:.1f}%)"
+                for name, count in finding_fee_counts.items()
+                if count > 0
+            )
+            + "입니다."
         )
 
-        if not finding_sizes.empty:
-            st.write(
-                f"규모 정보가 유효한 {len(finding_sizes):,}건의 "
-                f"중앙값은 {fmt_num(finding_sizes.median(), '면')}, "
-                f"평균은 {fmt_num(finding_sizes.mean(), '면')}입니다. "
-                "박스플롯에서 개별 기록의 규모 차이를 확인하고, "
-                "검색 화면에서 원하는 요금 유형·규모의 후보를 "
-                "찾을 수 있습니다."
+        if finding_fee_counts["무료"] == 0:
+            st.caption(
+                "‘무료’로 분류된 기록은 없습니다. "
+                "다만 혼합 유형의 무료 조건까지 없다는 뜻은 아닙니다."
             )
+
+        finding_time_col = detect_col(
+            finding_public,
+            ["주차기본시간", "기본주차시간", "기본시간"]
+        )
+
+        finding_fee_col = detect_col(
+            finding_public,
+            ["주차기본요금", "기본주차요금", "기본요금"]
+        )
+
+        if finding_time_col is not None and finding_fee_col is not None:
+            finding_fees = finding_public.copy()
+
+            finding_fees["기본시간_분"] = clean_number(
+                finding_fees[finding_time_col]
+            )
+            finding_fees["기본요금_원"] = clean_number(
+                finding_fees[finding_fee_col]
+            )
+
+            finding_fees = finding_fees.loc[
+                np.isfinite(finding_fees["기본시간_분"])
+                & finding_fees["기본시간_분"].gt(0)
+                & np.isfinite(finding_fees["기본요금_원"])
+                & finding_fees["기본요금_원"].ge(0)
+            ]
+
+            if not finding_fees.empty:
+                finding_times = sorted(
+                    finding_fees["기본시간_분"].unique().tolist()
+                )
+
+                finding_time = st.session_state.get(
+                    "base_fee_time_selection"
+                )
+
+                if finding_time not in finding_times:
+                    finding_time = finding_times[0]
+
+                finding_same_time = finding_fees.loc[
+                    finding_fees["기본시간_분"].eq(finding_time),
+                    "기본요금_원"
+                ]
+
+                finding_min_fee = finding_same_time.min()
+                finding_max_fee = finding_same_time.max()
+
+                if finding_min_fee < finding_max_fee:
+                    finding_fee_range_text = (
+                        f"{fmt_num(finding_min_fee, '원')}부터 "
+                        f"{fmt_num(finding_max_fee, '원')}까지 다릅니다."
+                    )
+                else:
+                    finding_fee_range_text = (
+                        f"{fmt_num(finding_min_fee, '원')}으로 같습니다."
+                    )
+
+                st.write(
+                    f"기본시간이 {fmt_num(finding_time, '분')}인 "
+                    f"{len(finding_same_time):,}건의 기본요금은 "
+                    + finding_fee_range_text
+                    + " 중앙값은 "
+                    + fmt_num(finding_same_time.median(), "원")
+                    + "입니다."
+                )
+
+                st.caption(
+                    "‘공영주차장 특성’에서 선택한 기본시간을 사용합니다. "
+                    "선택값이 없으면 가장 짧은 유효 기본시간을 사용합니다."
+                )
+            else:
+                st.write(
+                    "기본시간과 기본요금이 함께 유효한 기록이 없어 "
+                    "동일 기본시간의 요금 비교는 할 수 없습니다."
+                )
+        else:
+            st.write(
+                "기본시간 또는 기본요금 열이 없어 "
+                "동일 기본시간의 요금 비교는 할 수 없습니다."
+            )
+
+        st.write(
+            "**해석:** 요금 유형은 유료·무료·혼합의 구성을 "
+            "파악하는 정보이고, 기본요금은 일정 기본시간에 대해 "
+            "등록된 금액입니다. 먼저 기본시간을 맞춘 뒤 금액을 "
+            "비교해야 서로 다른 시간 단위의 요금을 "
+            "직접 비교하는 오류를 피할 수 있습니다."
+        )
 
         st.caption(
-            "공영주차장 수록 기록의 특성이며, "
-            "선택한 구의 모든 주차장을 대표한다고 "
-            "확정할 수는 없습니다."
+            "같은 기본시간이라도 추가요금·감면 조건은 다를 수 있습니다. "
+            "기본요금 0원만으로 무료 주차장이라고 판단하지 않습니다."
         )
     else:
-        st.write(
-            f"{selected_district}의 공영주차장 수록 기록이 없습니다. "
-            "실제 시설이 없다는 뜻은 아닙니다."
-        )
+        st.info("요금 구성을 비교할 수록 기록이 없습니다.")
 
     # -------------------------------------------------
-    # 분석 질문에 대한 답과 활용
+    # 발견을 검색에 활용
+    # -------------------------------------------------
+
+    st.divider()
+    st.markdown("### 발견을 실제 방문 후보 탐색에 활용하기")
+
+    st.write(
+        "지역 통계와 시설 특성을 확인한 다음에는 목적지 주변 검색으로 "
+        "비교 범위를 좁힐 수 있습니다. 목적지와 검색 반경을 정하고 "
+        "요금 유형·최소 주차면수를 조절하면, 자치구 경계와 관계없이 "
+        "조건에 맞는 수록 기록을 탐색합니다."
+    )
+
+    st.markdown(
+        "- **목적지 주변 지도·거리와 규모 비교:** "
+        "선택한 목적지에서 후보가 얼마나 떨어져 있는지와 "
+        "규모가 얼마나 다른지 함께 확인합니다.\n"
+        "- **자치구 전체 지도·규모 상위 10건:** "
+        "선택한 구의 검색 조건에 맞는 기록 중 "
+        "규모가 큰 후보와 위치를 확인합니다.\n"
+        "- **검색 결과 목록·CSV:** "
+        "후보의 이름·주소·규모·요금 유형을 확인하고 "
+        "비교할 목록을 저장합니다."
+    )
+
+    st.write(
+        "**활용:** 지역 전체에서 규모가 큰 시설과 내 목적지에 "
+        "적합한 후보는 구분해서 확인해야 합니다. 목적지가 정해졌다면 "
+        "거리 조건으로 먼저 범위를 좁히고, 그 안에서 규모와 "
+        "요금 정보를 비교하는 방식으로 이용할 수 있습니다."
+    )
+
+    st.caption(
+        "이 부분은 고정된 통계적 발견이 아니라 분석 결과의 활용 과정입니다. "
+        "검색 결과는 목적지와 조건에 따라 달라지며, "
+        "표시 거리는 실제 이동 경로가 아닌 직선거리입니다."
+    )
+
+    # -------------------------------------------------
+    # 분석 결론
     # -------------------------------------------------
 
     st.divider()
     st.markdown("### 분석 결론")
 
-    st.markdown("#### 1. 주차 공간의 규모와 밀도는 구분해서 봐야 한다")
-
-    st.write(
-        f"서울 {len(finding_df)}개 자치구 중 "
-        f"{finding_changed_count}개 구는 전체 주차면수 순위와 "
-        "면적당 주차면수 순위가 다릅니다. "
-        "이는 지역 전체에 주차면수가 많이 집계되어 있어도, "
-        "지역 크기를 고려한 상대적 위치는 달라질 수 있음을 보여줍니다. "
-        "총량은 전체 규모를 파악하는 데, 밀도는 지역 크기를 고려하여 "
-        "비교하는 데 활용해야 합니다."
+    st.markdown(
+        "#### 1. 지역 전체의 규모와 방문할 시설의 조건은 "
+        "구분해서 판단해야 합니다"
     )
 
-    st.markdown("#### 2. 같은 점검 후보라도 살펴볼 지역 특성은 다르다")
+    st.write(
+        f"서울 {len(finding_df)}개 구 중 {finding_changed_count}개 구는 "
+        "총량과 밀도 순위가 달랐습니다. "
+        "공영주차장 분석에서도 지역 합계와 개별 기록의 "
+        "대표 규모·분포를 따로 확인할 수 있습니다. "
+        "이는 지역 비교에 사용하는 지표와 "
+        "실제 방문 후보를 고르는 정보의 역할이 다름을 보여줍니다."
+    )
+
+    st.write(
+        "**지역을 비교할 때는 자동차 수·면적 대비 지표를, "
+        "방문을 준비할 때는 개별 시설의 위치·규모·요금 조건을 "
+        "함께 사용해야 합니다.** "
+        "지역 순위를 개별 시설의 이용 편의성 순위로 "
+        "그대로 옮겨 해석해서는 안 됩니다."
+    )
+
+    st.markdown(
+        "#### 2. 운전자에게 필요한 것은 자신의 조건으로 "
+        "후보를 비교할 정보입니다"
+    )
+
+    st.write(
+        "규모 분포는 개별 기록의 주차면수 차이를, "
+        "유형별 합계는 수록 면수의 구성을 보여줍니다. "
+        "요금 유형과 동일 기본시간의 요금 비교는 "
+        "방문 전에 확인할 비용 조건을 구체화합니다. "
+        "이 정보들을 목적지 주변 검색과 연결하면 "
+        "어디를 방문 후보로 삼고 어떤 조건을 추가로 "
+        "확인할지 정리할 수 있습니다."
+    )
+
+    st.write(
+        "**이 대시보드는 방문 전 주차 후보를 찾고 비교하는 데 "
+        "필요한 정보를 제공합니다.** "
+        "실시간 빈자리나 주차 성공 여부를 예측하는 기능과는 "
+        "구분하여 활용해야 합니다."
+    )
+
+    st.markdown(
+        "#### 3. 지자체에는 지역 특성에 맞는 후속 조사 방향을 제시합니다"
+    )
 
     if not finding_candidates.empty:
         st.write(
-            "자동차 수 대비 확보율과 면적 대비 밀도가 모두 "
-            f"자치구 중앙값보다 낮은 곳은 "
-            f"{len(finding_candidates)}개 구입니다. "
-            "이들 지역은 두 비교 기준에서 모두 상대적으로 낮게 "
-            "나타난다는 공통점이 있어, 세부 현황을 확인할 "
-            "대상을 좁히는 출발점으로 활용할 수 있습니다."
+            "확보율과 밀도가 모두 자치구 중앙값보다 낮은 "
+            f"{len(finding_candidates)}개 구는 "
+            "세부 현황을 살펴볼 후보입니다. "
+            "두 지표의 수준을 함께 확인하면 "
+            "일괄적으로 주차장을 늘려야 한다는 결론보다, "
+            "어느 측면을 추가로 조사할지 질문을 구체화할 수 있습니다."
         )
-
-    if finding_pair is not None:
-        _, higher_rate, lower_rate = finding_pair
-
+    else:
         st.write(
-            f"그러나 {higher_rate['자치구']}는 "
-            f"{lower_rate['자치구']}보다 확보율이 높으면서도 "
-            "면적당 주차면수는 낮습니다. "
-            "따라서 확보율과 밀도를 하나의 ‘좋고 나쁨’ 순위로 "
-            "합치기보다, 각 구가 어느 기준에서 상대적으로 "
-            "낮게 나타나는지 구분하여 후속 조사의 질문을 "
-            "설정하는 것이 유용합니다."
+            "현재 기준에 해당하는 추가 점검 후보는 없습니다. "
+            "다만 자치구 전체의 지표만으로 구 내부의 "
+            "주차 불편 여부를 판단할 수는 없습니다."
         )
 
     st.markdown(
-        "- **확보율이 상대적으로 낮은 지역:** "
-        "등록 자동차 규모에 비해 실제 이용 가능한 주차 공간은 "
-        "어느 정도인지, 야간 이용률과 이용 제한을 확인합니다.\n"
-        "- **밀도가 상대적으로 낮은 지역:** "
-        "산·하천 등 토지 구성을 고려하고, 주거지·목적지 주변의 "
-        "동별 시설 분포와 접근 거리를 확인합니다."
+        "- **자동차 수 대비 규모 확인:** "
+        "야간 이용률·방문 차량·시설별 이용 제한을 추가 조사합니다.\n"
+        "- **지역 내부의 분포 확인:** "
+        "산·하천 등 토지 구성을 고려하고, "
+        "주거지·목적지 주변의 동별 시설 분포와 접근 거리를 확인합니다."
     )
 
     st.caption(
-        "위 항목은 지표 차이에서 도출한 후속 조사 방향입니다. "
-        "현재 자료로 이용률이나 접근성 문제의 발생을 확인한 것은 아닙니다."
-    )
-
-    st.markdown("#### 3. 지역 단위 비교와 개별 시설 탐색을 연결할 수 있다")
-
-    st.write(
-        "공식 통계는 자치구 사이의 차이를 보여주고, "
-        "공영주차장 자료는 해당 지역에 수록된 개별 시설의 "
-        "규모·요금 유형·위치를 보여줍니다. "
-        "규모 분포와 요금 구성을 먼저 확인한 뒤 "
-        "목적지 주변 검색으로 후보를 좁히면, "
-        "지역 전체의 통계를 개별 시설을 확인하는 과정으로 "
-        "연결할 수 있습니다."
+        "위 항목은 후속 조사에 필요한 정보이며, "
+        "현재 대시보드에서 분석한 자료는 아닙니다."
     )
 
     st.success(
-        "이 분석의 핵심 인사이트는 주차 현황을 "
-        "‘전체 규모 → 자동차 수·면적 대비 상대적 위치 → "
-        "개별 시설의 특성’으로 나누어 살펴볼 수 있다는 점입니다. "
-        "지자체는 상대적으로 낮게 나타난 지표에 맞춰 "
-        "추가 조사 대상을 구체화하고, 시민은 관심 지역의 "
-        "공영주차장 후보를 자신의 조건에 맞춰 비교할 수 있습니다."
+        "이 대시보드의 가치는 ‘지역 현황 이해 → 시설 특성 비교 → "
+        "목적지에 맞는 후보 탐색’을 연결한다는 데 있습니다. "
+        "운전자에게는 방문 전 비교할 정보를 제공하고, "
+        "지자체에는 지역 간 차이에 근거한 후속 조사 방향을 제시합니다."
     )
 
     st.divider()
+
     st.markdown("### 해석의 한계")
 
     st.markdown(
